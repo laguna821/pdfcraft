@@ -56,3 +56,13 @@ Asset provenance generation passed: 236 repository assets, 24 dependency-bundled
 The corrected full collection left two copies of the OCR controls test failing. Inspection of their full accessibility trees showed the Exit button present as Korean `종료`; no clipping was demonstrated. The same compiled tests both passed under an English locale. The toolbar grouping remains a small layout refactor, not a fix for this failure. Both harnesses now explicitly select English, matching their hard-coded English label assertions. All keyboard/action assertions are retained.
 
 The platform build candidate is 357cb8ee33e263a4c4e6e36c5ce3bbfa550744b1. The fixture-language correction changes tests only; production application inputs remain the candidate tree.
+
+## Platform validation and package follow-up
+
+Local qualification passed strict clippy, the language-pinned OCR harnesses, asset attribution, layers, parity and wasm. Hosted Ubuntu exposed a missing graphics adapter for an offscreen render test; CI now installs Mesa software drivers, probes Vulkan and runs the unchanged tests under Xvfb.
+
+The first Windows MSI passed 24 scope/folder/registry cases, then inspection caught the upstream UpgradeCode in the secondary context-menu detection rows. These rows now use the existing fork code. The fork already had the PDF menu in 0.1.0; the image menu first ships in 0.2.0, so their detection floors follow those versions. Assertions remain enabled.
+
+Linux x64/ARM64, macOS universal and Arch artifacts passed at application-source commit 357cb8ee33e263a4c4e6e36c5ce3bbfa550744b1. The follow-up changes Windows packaging and validation/release plumbing only. The draft-staging workflow verifies identical application, asset, Linux/macOS packaging and pinned build inputs before reusing those successful artifacts. Windows is rebuilt separately and attaches its validated files to the unpublished draft. A per-platform build manifest and complete checksums are finalized before public promotion.
+
+Research: research:rr-ab6b79640611b031dd11215d2d1629ff:b2a600924bcf1eaf24558cec90e9ce4039d918c533fb7d2b4ad5edb7c177b5c8

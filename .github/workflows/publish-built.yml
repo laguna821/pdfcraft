@@ -1,14 +1,18 @@
-name: Publish validated builds
+name: Stage validated release files
 
 on:
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: Successful Release workflow run to publish
+        description: Completed Release run with successful Linux, macOS and Arch jobs
+        required: true
+        type: string
+      base_source_sha:
+        description: Exact source commit of those base artifacts
         required: true
         type: string
       source_sha:
-        description: Exact source commit of the build and successful CI
+        description: Release commit (application and base packaging inputs must match)
         required: true
         type: string
 
@@ -17,46 +21,84 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-built-release
+  group: stage-built-release
   cancel-in-progress: false
 
 jobs:
   draft:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify build provenance and CI
+      - name: Verify the completed base jobs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          BASE_SHA: ${{ inputs.base_source_sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/build.json"
-          jq -e --arg sha "$SOURCE_SHA" --arg repo "$REPO" '
-            .status == "completed" and .conclusion == "success" and
-            .name == "Release" and .event == "workflow_dispatch" and
-            .head_sha == $sha and .head_repository.full_name == $repo
+          jq -e --arg sha "$BASE_SHA" --arg repo "$REPO" '
+            .status == "completed" and .name == "Release" and
+            .event == "workflow_dispatch" and .head_sha == $sha and
+            .head_repository.full_name == $repo
           ' "$RUNNER_TEMP/build.json"
-          gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&status=success&per_page=20" \
-            --jq '.workflow_runs | any(.conclusion == "success")' | grep -qx true
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          jq -e '[.jobs[] | select((.name | startswith("linux (")) or .name == "macos" or .name == "Arch PKGBUILD")] |
+            length == 4 and all(.conclusion == "success")' "$RUNNER_TEMP/jobs.json"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+      - name: Verify unchanged application and base package inputs
+        env:
+          BASE_SHA: ${{ inputs.base_source_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE_SHA" "$SOURCE_SHA" -- apps crates assets Cargo.toml Cargo.lock craft-i18n.rev \
+            packaging/env.sh packaging/linux packaging/macos install README.md ATTRIBUTION.md ATTRIBUTION.toml NOTICE licenses \
+            ':(exclude)crates/ui-egui/tests/it/ocr.rs' ':(exclude)crates/ui-egui/tests/ocr.rs'
+          for key in CRAFT_I18N_REF CRAFT_FONTS_REF CARGO_INCREMENTAL CARGO_BUILD_JOBS; do
+            before=$(git show "$BASE_SHA:.github/workflows/release.yml" | grep "^  $key:")
+            after=$(grep "^  $key:" .github/workflows/release.yml)
+            test "$before" = "$after"
+          done
+          diff <(git show "$BASE_SHA:.github/workflows/release.yml" | grep -E 'toolchain:|uses: dtolnay/rust-toolchain@') \
+               <(grep -E 'toolchain:|uses: dtolnay/rust-toolchain@' .github/workflows/release.yml)
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ inputs.build_run_id }}
-          pattern: release-*
-          merge-multiple: true
+          name: release-linux-x86_64
           path: files
-      - name: Validate assets and create draft
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.build_run_id }}
+          name: release-linux-aarch64
+          path: files
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.build_run_id }}
+          name: release-macos
+          path: files
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.build_run_id }}
+          name: release-arch
+          path: files
+      - name: Validate base assets and create unpublished draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          BASE_SHA: ${{ inputs.base_source_sha }}
+          BASE_RUN: ${{ inputs.build_run_id }}
         run: |
           set -euo pipefail
           . packaging/env.sh
@@ -67,11 +109,12 @@ jobs:
             done
             test -s "files/achmage-pdfcraft-cli-$VERSION-linux-$arch.tar.gz"
           done
-          for suffix in windows-x64.msi windows-x64-portable.zip macos-universal.dmg macos-universal.app.zip; do
-            test -s "files/achmage-pdfcraft-$VERSION-$suffix"
-          done
+          test -s "files/achmage-pdfcraft-$VERSION-macos-universal.dmg"
+          test -s "files/achmage-pdfcraft-$VERSION-macos-universal.app.zip"
           test -s files/PKGBUILD
           cp install/install.sh install/install.ps1 files/
-          (cd files && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          jq -n --arg version "$VERSION" --arg source "$SOURCE_SHA" --arg base "$BASE_SHA" --arg run "$BASE_RUN" \
+            '{version:$version,releaseSource:$source,applicationInputsEqual:true,linuxAndMacSource:$base,baseBuildRun:$run,windowsStatus:"pending"}' > files/build-manifest.json
+          (cd files && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
           gh release create "v$VERSION" files/* --repo "$REPO" --target "$SOURCE_SHA" --draft \
             --title "Achmage PDFCraft v$VERSION" --notes-file "release-notes/$VERSION.md"

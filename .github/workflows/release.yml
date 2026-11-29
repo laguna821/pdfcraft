@@ -14,6 +14,16 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build (all for a complete dry run)
+        type: choice
+        default: all
+        options: [all, windows, macos, linux]
+      draft_tag:
+        description: Attach a Windows-only build to this existing draft
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -55,6 +65,7 @@ jobs:
           echo "### Achmage PDFCraft v$v (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
 
   windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     needs: version
     runs-on: windows-latest
     env:
@@ -80,6 +91,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-windows-x64
+          cache-on-failure: true
+          cache-workspace-crates: true
       - name: Install WiX
         shell: pwsh
         run: |
@@ -97,7 +110,27 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
+      - name: Attach validated Windows packages to draft
+        if: github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.draft_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT_TAG: ${{ inputs.draft_tag }}
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:DRAFT_TAG
+          if ($tag -ne "v$env:PDFCRAFT_VERSION") { throw 'Draft tag/version mismatch' }
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,targetCommitish | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $release.isDraft -or $release.targetCommitish -ne $env:EXPECTED_SOURCE_SHA) {
+            throw 'Expected the unpublished draft for this exact source commit'
+          }
+          $assets = @(Get-ChildItem -File 'dist/release' | ForEach-Object FullName)
+          & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'Windows draft upload failed' }
+
   macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     needs: version
     runs-on: macos-15
     env:
@@ -123,6 +156,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-macos-universal
+          cache-on-failure: true
+          cache-workspace-crates: true
       - name: Build and package (universal DMG, ad-hoc signed)
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
@@ -144,6 +179,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     needs: version
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -183,6 +219,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-linux-${{ matrix.arch }}
+          cache-on-failure: true
+          cache-workspace-crates: true
       - name: Build and package (tar.gz, deb, rpm, AppImage)
         env:
           CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
@@ -200,6 +238,7 @@ jobs:
           if-no-files-found: error
 
   arch:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     name: Arch PKGBUILD
     needs: [version, linux]
     runs-on: ubuntu-latest
