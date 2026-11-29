@@ -11059,8 +11059,9 @@ mod gbk_glyphs;
 /// Chinese and Korean CID fonts that aren't embedded (Adobe-CNS1 `MSung-Light`, Adobe-GB1
 /// `STSong-Light`, Adobe-Korea1 `HYGoThic-Medium`; Acrobat also writes Japanese `KozGoPr6N`
 /// text boxes without the font) drew nothing, because craft-fonts has only Japanese faces.
-/// They now draw in a face already installed on the machine, read at runtime. A machine
-/// without such a face draws nothing, as before, so each check is skipped there.
+/// Chinese faces are read from the machine at runtime, and are excluded from saved output.
+/// Achmage's bundled OFL Korean face works in both viewer and output, even without an installed
+/// Korean face, so that case must always run.
 #[test]
 fn non_embedded_chinese_and_korean_cid_fonts_draw_with_an_installed_face() {
     use hayro::hayro_interpret::font::FallbackFontQuery;
@@ -11082,12 +11083,13 @@ fn non_embedded_chinese_and_korean_cid_fonts_draw_with_an_installed_face() {
         ("ABCDEF+FZFSK--GBK1-0", CidFamily::AdobeGB1, "GB1", "GBK-EUC-H", "D6D0CEC4", "CIDFontType2"),
     ];
     for (base_font, family, ordering, encoding, code, subtype) in cases {
+        let bundled = family == CidFamily::AdobeKorea1;
         let query = FontQuery::Fallback(FallbackFontQuery {
             post_script_name: Some(base_font.into()),
             character_collection: Some(CharacterCollection { family, supplement: 2 }),
             ..FallbackFontQuery::default()
         });
-        if super::system_fallback(&query).is_none() {
+        if !bundled && super::system_fallback(&query).is_none() {
             eprintln!("no installed face for {base_font} (or PDFCRAFT_SYSTEM_FONTS=0): skipped");
             continue;
         }
@@ -11109,19 +11111,26 @@ trailer << /Root 1 0 R >>
             content.len()
         );
         let pdf = Arc::new(pdf.into_bytes());
-        let ink = |config: RenderConfig| {
+        let pixels = |config: RenderConfig| {
             let mut r = PageRenderer::new(pdf.clone(), config);
             let p = r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale: 1.0, tag: 0, ..Default::default() });
             assert!(p.error.is_none(), "{base_font}: {:?}", p.error);
-            p.rgba.as_chunks::<4>().0.iter().filter(|c| c[0] < 128).count()
+            p.rgba
         };
+        let ink = |rgba: &[u8]| rgba.as_chunks::<4>().0.iter().filter(|c| c[0] < 128).count();
         // Two to four glyphs at 40 pt cover several hundred dark pixels; a blank run has none.
-        let shown = ink(RenderConfig { system_fonts: true, ..RenderConfig::default() });
+        let shown_pixels = pixels(RenderConfig { system_fonts: true, ..RenderConfig::default() });
+        let shown = ink(&shown_pixels);
         assert!(shown > 300, "{base_font}: the text is drawn ({shown} dark pixels)");
-        // Off by default: exports, printing and OCR render without an installed font, so
-        // nothing drawn with one can be saved (licences.md; docs/development.md "Fonts and attribution").
-        let saved = ink(RenderConfig::default());
-        assert!(saved < 50, "{base_font}: not drawn without system_fonts ({saved} dark pixels)");
+        let saved_pixels = pixels(RenderConfig::default());
+        let saved = ink(&saved_pixels);
+        if bundled {
+            assert!(saved > 300, "{base_font}: bundled Korean is drawn in output ({saved} dark pixels)");
+            assert!(saved_pixels == shown_pixels, "{base_font}: bundled Korean is identical in viewer and output");
+        } else {
+            // Installed fonts are display-only; exports, printing and OCR never save their glyphs.
+            assert!(saved < 50, "{base_font}: not drawn without system_fonts ({saved} dark pixels)");
+        }
         if encoding == "GBK-EUC-H" {
             #[cfg(target_os = "windows")]
             gbk_glyphs::assert_expected_glyphs(&pdf, base_font);
