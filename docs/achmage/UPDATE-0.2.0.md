@@ -34,3 +34,19 @@ Integration research: research:rr-ab6b79640611b031dd11215d2d1629ff:ebec74d1252a3
 - Preserved: real settings file remained byte-for-byte identical to its pre-update backup.
 - Full workspace tests, asset generation/check, parity and web target are still running; source publication does not claim their completion.
 - Windows installer policy and registry identities were aligned with the fork; compiled MSI checks run during release packaging.
+
+## Whole-workspace findings and follow-up
+
+The first full local execution passed 9,980 test cases and found 14 failures across nine test targets. The follow-up retains every test and fixes or updates the following:
+
+- Page marks keep the original Thai/WinAnsi refusal policy. Their renderer is separate from Korean comment appearances; a dedicated predicate prevents accepting text it would replace with question marks.
+- Korean Add text succeeds and round-trips; unsupported U+20000 still refuses. Plain-text document conversion retains its separate Inter-only limits.
+- Flatpak source/release manifests share current update, accessibility and printing inputs and the exact translation pin, using the fork identity and bundled Pretendard notice.
+- Source/update labels and monospace font ordering match this fork while preserving the existing glyph coverage checks.
+- OCR scope/actions and review navigation occupy separate rows so the Exit control stays visible with Pretendard metrics. Existing keyboard/accessibility tests remain in place.
+
+A doctest from that collection also encountered source changes made while the runner was still finishing. It is an invalid mixed-revision observation and is rerun from a stable tree.
+
+GitHub Actions was initially rejected despite the permissions API reporting enabled. The owner explicitly re-enabled Actions; a fresh dispatch then started successfully. The temporary local Ubuntu fallback was not used for a release build.
+
+Asset provenance generation passed: 236 repository assets, 24 dependency-bundled assets and 22 build-time fetched assets. Full corrected checks and platform packaging are pending.

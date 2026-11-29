@@ -5472,9 +5472,13 @@ fn creating_from_text_refuses_what_the_font_cannot_draw() {
     // WinAnsi characters, line breaks and tabs are still fine.
     let d = ok(&mut a, "doc_create", json!({ "from": "text", "text": "Price: 5 € at café\r\n\tnext\u{c}page two" }))["doc"].as_u64().unwrap();
     assert_eq!(page_text(&mut a, d).len(), 2);
-    // #959: page_add_text refuses it too.
+    // The fork's bundled Pretendard supports Korean Add text. A character outside its
+    // coverage is still refused, so a failed edit never silently writes a question mark.
     let doc = ok(&mut a, "doc_create", json!({ "from": "blank" }))["doc"].as_u64().unwrap();
-    refused(a.call("page_add_text", &json!({ "doc": doc, "page": 1, "text": "ABC 제안서 시험", "at": [20, 20] })));
+    let err = a.call("page_add_text", &json!({ "doc": doc, "page": 1, "text": "ABC \u{20000}", "at": [20, 20] })).unwrap_err();
+    assert!(matches!(err, ToolError::InvalidArgs(m) | ToolError::Failed(m) if m.contains("U+20000")));
+    ok(&mut a, "page_add_text", json!({ "doc": doc, "page": 1, "text": "ABC 제안서 시험", "at": [20, 20] }));
+    assert!(page_text(&mut a, doc)[0].contains("제안서 시험"));
 }
 
 #[test]

@@ -392,8 +392,8 @@ pub fn thai_reach(line: &str) -> Option<[f64; 2]> {
 }
 
 /// The first character of `s` a generated appearance would draw as `?`: one the standard fonts
-/// (WinAnsiEncoding) can't draw and that isn't Thai, or Thai on a line the Thai face can't draw
-/// (this build has none, or it lacks a character). Line breaks don't count.
+/// (WinAnsiEncoding) and bundled Pretendard cannot draw, or Thai on a line the Thai face cannot
+/// draw (this build has none, or it lacks a character). Line breaks do not count.
 pub fn first_undrawable(s: &str) -> Option<char> {
     s.split(['\n', '\r']).find_map(first_undrawable_in_line)
 }
@@ -402,6 +402,13 @@ pub fn first_undrawable(s: &str) -> Option<char> {
 pub fn first_undrawable_in_line(line: &str) -> Option<char> {
     let thai_fails = line.chars().any(is_thai) && thai_pieces(line).is_err();
     line.chars().find(|c| if is_thai(*c) { thai_fails } else { !crate::win_ansi_encodable(*c) && !crate::korean_has(*c) })
+}
+
+/// Drawability for the separate page-mark renderer, which shapes Thai beside WinAnsi.
+/// Its font resources do not include the Korean appearance fallback.
+pub fn first_thai_undrawable_in_line(line: &str) -> Option<char> {
+    let thai_fails = line.chars().any(is_thai) && thai_pieces(line).is_err();
+    line.chars().find(|c| if is_thai(*c) { thai_fails } else { !crate::win_ansi_encodable(*c) })
 }
 
 /// Why the Thai in `text` can't be drawn ([`thai_message`]): this build has no Thai face, or the
@@ -650,7 +657,9 @@ mod tests {
     fn thai_runs_are_shaped_and_the_rest_left_to_the_standard_font() {
         assert_eq!(thai_pieces("Hello").unwrap(), [Piece::Latin("Hello".into())]);
         assert!(joins_previous('\u{0E49}') && joins_previous('\u{0E33}') && !joins_previous('ก') && !joins_previous('a'));
-        assert_eq!((first_undrawable("Café\nпривет"), thai_refusal("Café"), thai_reach("Hg")), (Some('п'), None, None));
+        // Pretendard also covers Cyrillic; uncovered characters still report a refusal.
+        assert_eq!((first_undrawable("Café\nпривет"), thai_refusal("Café"), thai_reach("Hg")), (None, None, None));
+        assert_eq!(first_undrawable("Café\n\u{20000}"), Some('\u{20000}'));
         if crate::document_thai_font().is_none() {
             assert_eq!(thai_pieces("น้ำ 1"), Err(GlyphError::NoFont));
             assert!(thai_message(GlyphError::NoFont, "").contains("this build has none"));

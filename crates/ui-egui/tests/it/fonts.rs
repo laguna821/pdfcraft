@@ -390,7 +390,7 @@ fn primary_ui_fonts_cover_latin_and_cyrillic_catalogs() {
     }
     use skrifa::MetadataProvider as _;
     let defs = theme::font_definitions();
-    assert_eq!(&defs.families[&FontFamily::Monospace][..2], ["JetBrainsMono", "Inter"]);
+    assert_eq!(&defs.families[&FontFamily::Monospace][..3], ["JetBrainsMono", "Pretendard Regular", "Inter"]);
     let fallback = &defs.font_data["Inter"];
     let fallback_font = skrifa::FontRef::from_index(fallback.font.as_ref().as_ref(), fallback.index).unwrap();
     let fallback_charmap = fallback_font.charmap();

@@ -1499,7 +1499,11 @@ fn toolbar(app: &mut PdfCraftApp, ui: &mut egui::Ui, n: &mut Intents) {
         if ui.add_enabled_ui(v.can_reject(), |ui| widgets::pill_button(ui, tl!("Reject"), false)).inner.clicked() {
             n.reject = true;
         }
-        ui.separator();
+    });
+    // Keep the review controls on their own row: longer bundled-font labels must not
+    // push Exit past the source pane's visible edge.
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
         let page_done = review && v.review.verified_pages.contains(&v.current);
         let mut verified = page_done;
         if ui
