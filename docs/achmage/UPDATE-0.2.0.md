@@ -50,3 +50,9 @@ A doctest from that collection also encountered source changes made while the ru
 GitHub Actions was initially rejected despite the permissions API reporting enabled. The owner explicitly re-enabled Actions; a fresh dispatch then started successfully. The temporary local Ubuntu fallback was not used for a release build.
 
 Asset provenance generation passed: 236 repository assets, 24 dependency-bundled assets and 22 build-time fetched assets. Full corrected checks and platform packaging are pending.
+
+## OCR fixture language correction
+
+The corrected full collection left two copies of the OCR controls test failing. Inspection of their full accessibility trees showed the Exit button present as Korean `종료`; no clipping was demonstrated. The same compiled tests both passed under an English locale. The toolbar grouping remains a small layout refactor, not a fix for this failure. Both harnesses now explicitly select English, matching their hard-coded English label assertions. All keyboard/action assertions are retained.
+
+The platform build candidate is 357cb8ee33e263a4c4e6e36c5ce3bbfa550744b1. The fixture-language correction changes tests only; production application inputs remain the candidate tree.
