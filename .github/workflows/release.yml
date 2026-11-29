@@ -25,9 +25,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 3
   RUST_BACKTRACE: 1
   # Optional build input: Japanese, Chinese, Arabic, Hebrew, Thai and Telugu UI faces.
-  CRAFT_FONTS_REF: 3d9ab3a132ed0eff457e424226a435a901da30d3
+  CRAFT_I18N_REF: 866aff71dd63d8369eb100b9c432b5af1400c22a
+  CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
 
 jobs:
   version:
@@ -66,8 +68,14 @@ jobs:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
           path: craft-fonts
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
         with:
+          repository: storytold/craft-i18n
+          ref: ${{ env.CRAFT_I18N_REF }}
+          path: craft-i18n
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.99.1
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
@@ -80,6 +88,7 @@ jobs:
       - name: Build and package (MSI, portable zip)
         shell: pwsh
         env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
         run: ./packaging/windows/package.ps1 -Arch x64
       - uses: actions/upload-artifact@v4
@@ -102,14 +111,21 @@ jobs:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
           path: craft-fonts
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
         with:
+          repository: storytold/craft-i18n
+          ref: ${{ env.CRAFT_I18N_REF }}
+          path: craft-i18n
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.99.1
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-macos-universal
       - name: Build and package (universal DMG, ad-hoc signed)
         env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
         run: packaging/macos/package.sh --arch universal
       - name: Zip the app for the install script
@@ -147,6 +163,11 @@ jobs:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
           path: craft-fonts
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-i18n
+          ref: ${{ env.CRAFT_I18N_REF }}
+          path: craft-i18n
       - name: Install build and packaging tools
         run: |
           sudo apt-get update
@@ -156,12 +177,15 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" "https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_${{ matrix.deb }}.deb"
           echo "${{ matrix.nfpm_sha }}  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
           sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-linux-${{ matrix.arch }}
       - name: Build and package (tar.gz, deb, rpm, AppImage)
         env:
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
         run: packaging/linux/package.sh
       - name: Smoke test
@@ -234,4 +258,4 @@ jobs:
           [ -f "$notes" ] || notes=install/RELEASE-NOTES-TEMPLATE.md
           pre=""
           [ "${{ needs.version.outputs.prerelease }}" = "true" ] && pre="--prerelease"
-          gh release create "v$v" files/* --title "Achmage PDFCraft v$v" --notes-file "$notes" $pre
+          gh release create "v$v" files/* --draft --title "Achmage PDFCraft v$v" --notes-file "$notes" $pre

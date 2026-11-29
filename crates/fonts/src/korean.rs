@@ -71,3 +71,17 @@ mod tests {
         assert!(korean_outline_width("가나", 10.0) > korean_outline_width("가", 10.0));
     }
 }
+
+#[cfg(test)]
+mod integration {
+    #[test]
+    fn generated_appearance_preserves_shaped_hangul() {
+        let text = "한글 한글 Mixed";
+        let clusters = crate::shape_korean(text, false).unwrap();
+        assert_eq!(clusters.iter().map(|c| c.text.as_str()).collect::<String>(), text);
+        assert!(clusters.iter().all(|c| c.advance >= 0.0));
+        assert_eq!(crate::shaped_text::first_undrawable("한글"), None);
+        let pieces = crate::shaped_text::fallback_pieces("Editorial 한글", true, true).unwrap();
+        assert!(pieces.iter().any(|p| matches!(p, crate::shaped_text::Piece::Shaped(_))));
+    }
+}

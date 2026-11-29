@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use egui::epaint::text::{FallbackAlign, FontTweak, HintingTarget, SmoothHinting};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Rect, Response, Stroke, Vec2, Visuals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -12,11 +13,12 @@ pub enum ThemeKind {
     Dark,
 }
 
-/// The saved user choice, independent of the light/dark colours currently displayed.
+/// The saved user choice, independent of the light/dark colours currently displayed. A fresh
+/// install follows the system (#1248); a desktop that says nothing gets Light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ThemePreference {
-    System,
     #[default]
+    System,
     Light,
     Dark,
 }
@@ -120,8 +122,9 @@ impl Tokens {
         }
     }
 
+    /// Return the cached theme tokens, falling back to the light palette before the first apply.
     pub fn get(ctx: &egui::Context) -> Self {
-        ctx.data(|d| d.get_temp::<Tokens>(egui::Id::new("pdfcraft-theme"))).unwrap_or_else(|| Self::for_kind(ThemeKind::Light))
+        ctx.data(|d| d.get_temp::<Tokens>(egui::Id::unique("pdfcraft-theme"))).unwrap_or_else(|| Self::for_kind(ThemeKind::Light))
     }
 
     pub fn dark(&self) -> bool {
@@ -141,9 +144,11 @@ impl Press {
     pub fn track(ui: &egui::Ui, resp: &Response) -> Self {
         let hot = resp.hovered() || resp.is_pointer_button_down_on();
         let ease = egui::emath::easing::quadratic_out;
+        // With animation effects off the wash and the press are simply there.
+        let (hover, down) = if crate::motion::animated(ui.ctx()) { (0.12, 0.06) } else { (0.0, 0.0) };
         Self {
-            hover: ui.ctx().animate_bool_with_time_and_easing(resp.id.with("chrome-hover"), hot, 0.12, ease),
-            down: ui.ctx().animate_bool_with_time_and_easing(resp.id.with("chrome-down"), resp.is_pointer_button_down_on(), 0.06, ease),
+            hover: ui.ctx().animate_bool_with_time_and_easing(resp.id.with("chrome-hover"), hot, hover, ease),
+            down: ui.ctx().animate_bool_with_time_and_easing(resp.id.with("chrome-down"), resp.is_pointer_button_down_on(), down, ease),
         }
     }
 
@@ -215,23 +220,52 @@ pub fn install_fonts_for(ctx: &egui::Context, cjk: CjkPreference) {
 pub const SYSTEM_FALLBACK: &str = "system-fallback";
 /// The name of the installed Devanagari (Hindi) face [`installed_font_definitions`] may add.
 pub const SYSTEM_DEVANAGARI_FALLBACK: &str = "system-devanagari-fallback";
-/// The name of the installed Korean face (Malgun Gothic, Apple SD Gothic Neo, Nanum Gothic, …)
-/// [`installed_font_definitions`] may add right after the bundled Pretendard and Inter.
-pub const SYSTEM_KOREAN_FALLBACK: &str = "system-korean-fallback";
+/// The name of the installed Telugu face [`installed_font_definitions`] may add.
+pub const SYSTEM_TELUGU_FALLBACK: &str = "system-telugu-fallback";
+/// The name of the installed Sinhala face [`installed_font_definitions`] may add.
+pub const SYSTEM_SINHALA_FALLBACK: &str = "system-sinhala-fallback";
+/// The name of the installed Tamil face [`installed_font_definitions`] may add.
+pub const SYSTEM_TAMIL_FALLBACK: &str = "system-tamil-fallback";
+/// The name of the installed Hebrew face [`installed_font_definitions`] may add.
+pub const SYSTEM_HEBREW_FALLBACK: &str = "system-hebrew-fallback";
+/// The name of the installed Hangul (Korean) face [`installed_font_definitions`] may add.
+pub const SYSTEM_HANGUL_FALLBACK: &str = "system-hangul-fallback";
+
+/// Which installed face an interface language needs, given whether the build embeds a `Hans`
+/// face.
+///
+/// A bundled `Hans` face serves Simplified Chinese, so the installed face stays last there. It
+/// cannot serve Traditional Chinese: a Traditional interface keeps an installed `Hant` face
+/// before the Japanese faces even when a Simplified-only face is embedded, or Traditional-only
+/// characters would fall through to a Japanese face first.
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_fallback_need(cjk: CjkPreference, has_embedded_hans: bool) -> crate::system_fonts::Need {
+    use crate::system_fonts::Need;
+    match cjk {
+        CjkPreference::SimplifiedChinese if has_embedded_hans => Need::Other,
+        CjkPreference::SimplifiedChinese => Need::Hans,
+        CjkPreference::TraditionalChinese => Need::Hant,
+        CjkPreference::Default => Need::Other,
+    }
+}
 
 /// What [`install_fonts_for`] installs: [`font_definitions_for`], then, on desktop, one face
 /// already installed on this machine. It only draws characters no embedded face has.
 ///
-/// - In a Chinese interface built without a `Hans` craft-fonts face (every release so far,
-///   #826), it is a Chinese system face (Microsoft YaHei, PingFang, …), placed before the
-///   Japanese craft-fonts faces: they lack hundreds of the catalog's characters (欢, 导, 签, …),
-///   and one line drawn from two faces with different vertical metrics would not sit on one
-///   baseline.
+/// - In a Simplified Chinese interface built without an embedded `Hans` face (#826), it is a
+///   Simplified Chinese system face (Microsoft YaHei, PingFang SC, …), placed before the Japanese
+///   craft-fonts faces: they lack hundreds of the catalog's characters (欢, 导, 签, …), and one
+///   line drawn from two faces with different vertical metrics would not sit on one baseline.
+/// - A Traditional Chinese interface always uses an installed `Hant` face before the Japanese
+///   faces, even when a Simplified-only `Hans` face is embedded: that face cannot supply
+///   Traditional-only characters (說, 體, …).
 /// - Otherwise it is the last fallback of every family (an Arabic file name in a build without
 ///   craft-fonts).
 ///
-/// An installed Devanagari face, when there is one, ends every family just before that one, so
-/// Hindi text draws in a build without a Devanagari face.
+/// Installed Devanagari, Telugu, Sinhala, Tamil, Hebrew and Hangul faces, when there are, end
+/// every family just before that one, so Hindi, Telugu (#1531), Sinhala and Tamil (#1688) and
+/// Korean text, such as a file name or a tab title, and Hebrew file names (#586) draw in a build
+/// without such faces.
 ///
 /// `PDFCRAFT_SYSTEM_FONTS=0` leaves them out.
 pub fn installed_font_definitions(cjk: CjkPreference) -> FontDefinitions {
@@ -240,32 +274,22 @@ pub fn installed_font_definitions(cjk: CjkPreference) -> FontDefinitions {
     #[cfg(not(target_arch = "wasm32"))]
     {
         use crate::system_fonts::{Need, fallback};
-        // Right after the bundled Pretendard (and Inter, when it follows): it draws the Hanja of
-        // Korean text, while Latin stays in the app's own faces.
-        if let Some(data) = crate::system_fonts::korean_fallback() {
-            fonts.font_data.insert(SYSTEM_KOREAN_FALLBACK.to_owned(), data);
-            let pretendard: Vec<String> = pdfcraft_fonts::PRETENDARD.iter().map(|f| f.name()).collect();
-            for stack in fonts.families.values_mut() {
-                let mut at = stack.iter().rposition(|n| pretendard.contains(n)).map_or(stack.len(), |i| i + 1);
-                if stack.get(at).is_some_and(|n| n.starts_with("Inter")) {
-                    at += 1;
-                }
-                stack.insert(at.min(stack.len()), SYSTEM_KOREAN_FALLBACK.to_owned());
-            }
-        }
         // Before the general installed face, which stays the last fallback outside Chinese.
-        if let Some(data) = crate::system_fonts::devanagari_fallback() {
-            fonts.font_data.insert(SYSTEM_DEVANAGARI_FALLBACK.to_owned(), data);
+        for (name, data) in [
+            (SYSTEM_DEVANAGARI_FALLBACK, crate::system_fonts::devanagari_fallback()),
+            (SYSTEM_TELUGU_FALLBACK, crate::system_fonts::telugu_fallback()),
+            (SYSTEM_SINHALA_FALLBACK, crate::system_fonts::sinhala_fallback()),
+            (SYSTEM_TAMIL_FALLBACK, crate::system_fonts::tamil_fallback()),
+            (SYSTEM_HEBREW_FALLBACK, crate::system_fonts::hebrew_fallback()),
+            (SYSTEM_HANGUL_FALLBACK, crate::system_fonts::hangul_fallback()),
+        ] {
+            let Some(data) = data else { continue };
+            fonts.font_data.insert(name.to_owned(), data);
             for stack in fonts.families.values_mut() {
-                stack.push(SYSTEM_DEVANAGARI_FALLBACK.to_owned());
+                stack.push(name.to_owned());
             }
         }
-        let need = match cjk {
-            _ if !pdfcraft_fonts::ui_chinese_fonts().is_empty() => Need::Other,
-            CjkPreference::SimplifiedChinese => Need::Hans,
-            CjkPreference::TraditionalChinese => Need::Hant,
-            CjkPreference::Default => Need::Other,
-        };
+        let need = installed_fallback_need(cjk, !pdfcraft_fonts::ui_chinese_fonts().is_empty());
         if let Some(data) = fallback(need) {
             fonts.font_data.insert(SYSTEM_FALLBACK.to_owned(), data);
             let japanese: Vec<String> = pdfcraft_fonts::ui_japanese_fonts().iter().map(|f| f.name()).collect();
@@ -294,9 +318,48 @@ pub fn font_definitions() -> FontDefinitions {
 /// while Simplified-only characters (e.g. U+6B22 欢) fall through to the Chinese face, and
 /// the mixed vertical metrics sink them below the line.
 pub fn font_definitions_for(prefer_hans: bool) -> FontDefinitions {
+    font_definitions_for_platform(prefer_hans, current_font_policy_platform())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontPolicyPlatform {
+    Windows,
+    Other,
+}
+
+fn current_font_policy_platform() -> FontPolicyPlatform {
+    if cfg!(target_os = "windows") { FontPolicyPlatform::Windows } else { FontPolicyPlatform::Other }
+}
+
+fn primary_font_tweak(platform: FontPolicyPlatform, name: &str) -> FontTweak {
+    let mut tweak = FontTweak::default();
+    if platform == FontPolicyPlatform::Windows && name == "JetBrainsMono" {
+        tweak.hinting_target = HintingTarget::Smooth(SmoothHinting { symmetric_rendering: false, ..SmoothHinting::default() });
+    }
+    tweak
+}
+
+/// `data` with its glyphs placed on the row's baseline (#1676). epaint 0.37 otherwise centres a
+/// fallback face's line box on the primary's, so Chinese next to Latin in one label sits higher or
+/// lower than the Latin by a few percent of the font size, depending on the installed or embedded
+/// face (PingFang, Microsoft JhengHei, LXGW WenKai Lite…). `FallbackAlign::Baseline` makes epaint
+/// position every face's glyphs from the primary face's ascent, which is exactly the existing
+/// baseline-alignment intent without metric-derived offsets that go stale across egui versions.
+pub(crate) fn on_interface_baseline(mut data: FontData) -> FontData {
+    data.tweak.fallback_align = FallbackAlign::Baseline;
+    data
+}
+
+fn font_definitions_for_platform(prefer_hans: bool, platform: FontPolicyPlatform) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        let data = FontData::from_static(bytes);
+        let data = if ["Inter", "Inter-Medium", "Inter-SemiBold", "JetBrainsMono"].contains(&name) {
+            data.tweak(primary_font_tweak(platform, name))
+        } else {
+            on_interface_baseline(data)
+        };
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
     };
     // Shared with typed signatures' fallback glyphs, so the font is embedded once.
     add(&mut fonts, "Inter", pdfcraft_fonts::INTER_REGULAR);
@@ -305,16 +368,9 @@ pub fn font_definitions_for(prefer_hans: bool) -> FontDefinitions {
     add(&mut fonts, "JetBrainsMono", include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf"));
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".to_owned());
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "JetBrainsMono".to_owned());
-    // Achmage PDFCraft: bundled Pretendard leads the interface (Korean, and Latin in Inter's
-    // design); Inter stays right after it for anything Pretendard lacks. Code keeps JetBrains
-    // Mono first, with Pretendard after it for Hangul.
-    for face in pdfcraft_fonts::PRETENDARD {
-        add(&mut fonts, &face.name(), face.bytes);
-    }
-    if let Some(regular) = pdfcraft_fonts::pretendard("Regular") {
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, regular.name());
-        fonts.families.entry(FontFamily::Monospace).or_default().insert(1, regular.name());
-    }
+    // Keep missing Latin/Cyrillic letters in the app's own faces (for example Bulgarian ѝ,
+    // absent from JetBrains Mono), before egui's defaults or optional system/CJK fallbacks.
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(1, "Inter".to_owned());
     // The same static bytes pdfcraft-fonts uses for Japanese/Chinese text in PDFs: one copy, not two.
     for face in pdfcraft_fonts::ui_cjk_fonts(prefer_hans) {
         let name = face.name();
@@ -327,13 +383,14 @@ pub fn font_definitions_for(prefer_hans: bool) -> FontDefinitions {
         }
     }
     // Arabic-script faces (file names, document titles), Telugu faces (the Telugu interface,
-    // file names), Hebrew faces (file names, text being edited) and Thai faces after the CJK ones; the
-    // ranges don't overlap.
+    // file names), Hebrew faces (file names, text being edited), Thai faces and Devanagari faces
+    // (the Hindi interface) after the CJK ones; the ranges don't overlap.
     for face in pdfcraft_fonts::ui_arabic_fonts()
         .into_iter()
         .chain(pdfcraft_fonts::ui_telugu_fonts())
         .chain(pdfcraft_fonts::ui_hebrew_fonts())
         .chain(pdfcraft_fonts::ui_thai_fonts())
+        .chain(pdfcraft_fonts::ui_devanagari_fonts())
     {
         let name = face.name();
         if !fonts.font_data.contains_key(&name) {
@@ -346,10 +403,17 @@ pub fn font_definitions_for(prefer_hans: bool) -> FontDefinitions {
             }
         }
     }
+    for face in pdfcraft_fonts::ui_korean_fonts() {
+        add(&mut fonts, &face.name(), face.bytes);
+    }
+    if let Some(face) = pdfcraft_fonts::pretendard("Regular") {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, face.name());
+        fonts.families.entry(FontFamily::Monospace).or_default().insert(1, face.name());
+    }
     let fallback: Vec<String> = fonts.families[&FontFamily::Proportional].clone();
-    for (fam, weight, primary) in [("medium", "Medium", "Inter-Medium"), ("semibold", "SemiBold", "Inter-SemiBold")] {
-        let mut stack: Vec<String> = pdfcraft_fonts::pretendard(weight).map(|f| f.name()).into_iter().collect();
-        stack.push(primary.to_owned());
+    for (fam, style, fallback_name) in [("medium", "Medium", "Inter-Medium"), ("semibold", "SemiBold", "Inter-SemiBold")] {
+        let primary = pdfcraft_fonts::pretendard(style).map(|face| face.name()).unwrap_or_else(|| fallback_name.to_owned());
+        let mut stack = vec![primary];
         stack.extend(fallback.iter().cloned());
         fonts.families.insert(FontFamily::Name(fam.into()), stack);
     }
@@ -366,13 +430,15 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
 
+/// Install the palette, widget styling, text sizes and right-to-left flag for the chosen theme.
 pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     // Keep the native window inherited. A concrete egui theme pins macOS's
     // NSWindow appearance and prevents winit from delivering ThemeChanged.
     // Our saved choice owns the palette; both egui branches receive it below.
     ctx.set_theme(egui::ThemePreference::System);
+    let rtl = crate::i18n::current().rtl();
     let t = Tokens::for_kind(kind);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pdfcraft-theme"), t));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pdfcraft-theme"), t));
     let mut v = if t.dark() { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.panel;
     v.window_fill = t.card;
@@ -414,6 +480,9 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     }
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
+        // RTL languages mirror stock chrome (menus, combo boxes, scroll bars, headers).
+        // Labels still get their paragraph direction explicitly from `bidi::ui_direction`.
+        s.right_to_left = rtl;
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.menu_margin = egui::Margin::same(6);
@@ -430,66 +499,52 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     let style = ctx.global_style();
     ctx.set_style_of(egui::Theme::Light, style.clone());
     ctx.set_style_of(egui::Theme::Dark, style);
+    ctx.data_mut(|d| d.insert_temp(direction_key(), rtl));
+}
+
+/// Return the stable egui id holding the current right-to-left style flag.
+fn direction_key() -> egui::Id {
+    egui::Id::unique("pdfcraft-style-right-to-left")
+}
+
+/// Keep stock egui chrome's direction in step with the drawing language, after a language
+/// change as well as at startup. Setting a flag on both concrete themes is cheap; this avoids
+/// rebuilding the whole visuals and font state every frame.
+pub fn sync_direction(ctx: &egui::Context) {
+    let rtl = crate::i18n::current().rtl();
+    let changed = ctx.data_mut(|d| {
+        if d.get_temp::<bool>(direction_key()) == Some(rtl) {
+            false
+        } else {
+            d.insert_temp(direction_key(), rtl);
+            true
+        }
+    });
+    if changed {
+        ctx.all_styles_mut(|s| s.right_to_left = rtl);
+    }
+}
+
+/// WCAG 2 contrast ratio between two opaque colours.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (x, y) = (lum(a) + 0.05, lum(b) + 0.05);
+    x.max(y) / x.min(y)
+}
+
+/// `color` as text on `background`: itself when it reads (a WCAG 2 contrast of at least 3:1, the
+/// level for large or bold text), otherwise moved towards `text` until it does. A document's own
+/// colours (a bookmark's `/C`) were chosen for a white panel, and dark blue on a dark theme would
+/// be lost.
+pub fn readable(color: Color32, background: Color32, text: Color32) -> Color32 {
+    (0..=4).map(|step| color.lerp_to_gamma(text, step as f32 / 4.0)).find(|c| contrast(*c, background) >= 3.0).unwrap_or(text)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// "Use system setting" draws what the operating system says, dark or light.
-    #[test]
-    fn following_the_system_draws_what_the_system_says() {
-        assert_eq!(ThemePreference::System.resolve(Some(true), ThemeKind::Light), ThemeKind::Dark);
-        assert_eq!(ThemePreference::System.resolve(Some(false), ThemeKind::Dark), ThemeKind::Light);
-    }
-
-    /// An operating system that says nothing leaves the last choice standing, and an explicit
-    /// Light or Dark is never overridden by what the system says.
-    #[test]
-    fn an_answerless_system_leaves_the_choice_and_an_explicit_one_stands() {
-        assert_eq!(ThemePreference::System.resolve(None, ThemeKind::Light), ThemeKind::Light);
-        assert_eq!(ThemePreference::System.resolve(None, ThemeKind::Dark), ThemeKind::Dark);
-        assert_eq!(ThemePreference::Light.resolve(Some(true), ThemeKind::Dark), ThemeKind::Light);
-        assert_eq!(ThemePreference::Dark.resolve(Some(false), ThemeKind::Light), ThemeKind::Dark);
-    }
-
-    /// WCAG 2 contrast ratio between two opaque colours.
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let lum = |c: Color32| {
-            let lin = |v: u8| {
-                let s = v as f32 / 255.0;
-                if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
-        };
-        let (x, y) = (lum(a) + 0.05, lum(b) + 0.05);
-        x.max(y) / x.min(y)
-    }
-
-    #[test]
-    fn press_darkens_then_sinks() {
-        let rest = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-        let hover = Color32::from_rgb(0xF0, 0xF0, 0xF3);
-        let pressed = Color32::from_rgb(0xE4, 0xE4, 0xE9);
-        let idle = Press { hover: 0.0, down: 0.0 };
-        assert_eq!(idle.fill(rest, hover, pressed), rest);
-        assert_eq!(idle.offset(), Vec2::ZERO);
-        let held = Press { hover: 1.0, down: 1.0 };
-        assert_eq!(held.fill(rest, hover, pressed), pressed);
-        assert_eq!(held.offset(), Vec2::new(0.0, 1.0));
-    }
-
-    #[test]
-    fn text_is_readable_on_every_surface() {
-        // #76: the faintest text (hints, zoom level, captions) was 3.3:1 in the light theme.
-        for kind in [ThemeKind::Light, ThemeKind::Dark] {
-            let t = Tokens::for_kind(kind);
-            for (name, fg) in [("text", t.text), ("text_muted", t.text_muted), ("text_faint", t.text_faint)] {
-                for bg in [t.chrome, t.panel, t.card, t.pasteboard] {
-                    let r = contrast(fg, bg);
-                    assert!(r >= 4.5, "{kind:?} {name} on {bg:?}: {r:.2}:1, WCAG AA needs 4.5:1");
-                }
-            }
-        }
-    }
-}
+mod tests;
