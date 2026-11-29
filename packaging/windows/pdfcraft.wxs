@@ -48,12 +48,12 @@
          checkbox) and INSTALLIMAGECONTEXTMENU=0. Secure, like the desktop shortcut's.
          An update keeps the installed version's choice (#305) by looking for the menu's registry
          key, the way the desktop shortcut looks for its file: AppSearch runs before the old version
-         is removed. Releases from before a menu existed (the PDF one came in 0.7.1, the image one in
-         0.4.0) never had the key, so updating from one of them counts as a first install; the
+         is removed. Releases from before a menu existed (the fork PDF one came in 0.1.0, the image one in
+         0.2.0) never had the key, so updating from one of them counts as a first install; the
          OnlyDetect rows below tell them apart. A value given on the command line wins. -->
-    <Upgrade Id="EA00C367-7270-4C50-9D8B-A7A5C88AD27F">
-      <UpgradeVersion Minimum="0.7.1" IncludeMinimum="yes" OnlyDetect="yes" Property="PDFCONTEXTMENURELEASE" />
-      <UpgradeVersion Minimum="0.4.0" IncludeMinimum="yes" OnlyDetect="yes" Property="IMAGECONTEXTMENURELEASE" />
+    <Upgrade Id="40FF4295-D141-5647-8154-EB0614264FE6">
+      <UpgradeVersion Minimum="0.1.0" IncludeMinimum="yes" OnlyDetect="yes" Property="PDFCONTEXTMENURELEASE" />
+      <UpgradeVersion Minimum="0.2.0" IncludeMinimum="yes" OnlyDetect="yes" Property="IMAGECONTEXTMENURELEASE" />
     </Upgrade>
     <Property Id="INSTALLPDFCONTEXTMENU" Secure="yes" />
     <Property Id="EXISTINGPDFCONTEXTMENU" Secure="yes">
